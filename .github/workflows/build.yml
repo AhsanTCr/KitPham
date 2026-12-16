@@ -28,9 +28,8 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-
-      - name: Install Android 36 Platform & Build Tools
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+        with:
+          packages: platform-tools platforms;android-36.1 platforms;android-36 build-tools;36.0.0
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -137,7 +136,12 @@ jobs:
             echo "::error::Release APK was not generated."
             exit 1
           fi
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(find "$SDK_ROOT/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found in $SDK_ROOT/build-tools."
+            exit 1
+          fi
           "$APKSIGNER" verify --print-certs "$APK_PATH"
           mkdir -p dist
           cp "$APK_PATH" "dist/${APK_NAME}"
