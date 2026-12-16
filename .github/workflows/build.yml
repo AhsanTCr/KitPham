@@ -74,19 +74,30 @@ jobs:
       - name: Configure Release Signing & Verify Firebase Config
         id: signing
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 || secrets.RELEASE_KEYSTORE_BASE64 || secrets.SIGNING_KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD || secrets.STORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.RELEASE_STORE_PASSWORD || secrets.STORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.RELEASE_KEY_ALIAS || secrets.KEYSTORE_ALIAS }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          echo "Checking GitHub Repository Secrets availability (values hidden):"
+          [ -n "$KEYSTORE_BASE64" ] && echo " - KEYSTORE_BASE64: FOUND" || echo " - KEYSTORE_BASE64: MISSING"
+          [ -n "$RELEASE_STORE_PASSWORD" ] && echo " - RELEASE_STORE_PASSWORD (or STORE_PASSWORD): FOUND" || echo " - RELEASE_STORE_PASSWORD (or STORE_PASSWORD): MISSING"
+          [ -n "$RELEASE_KEY_PASSWORD" ] && echo " - RELEASE_KEY_PASSWORD (or KEY_PASSWORD): FOUND" || echo " - RELEASE_KEY_PASSWORD (or KEY_PASSWORD): MISSING"
+          [ -n "$KEY_ALIAS" ] && echo " - KEY_ALIAS: FOUND" || echo " - KEY_ALIAS: MISSING"
+          [ -n "$GOOGLE_SERVICES_JSON" ] && echo " - GOOGLE_SERVICES_JSON: FOUND" || echo " - GOOGLE_SERVICES_JSON: using repo app/google-services.json"
+
           if [ -z "$KEYSTORE_BASE64" ] || [ -z "$RELEASE_STORE_PASSWORD" ] || [ -z "$RELEASE_KEY_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
-            echo "::error::Missing required release signing secrets (KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_PASSWORD, KEY_ALIAS)."
+            echo "::error::Missing required release signing secrets. Add them under GitHub Repo -> Settings -> Secrets and variables -> Actions -> Repository secrets (not Environment secrets): KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_PASSWORD, KEY_ALIAS."
             exit 1
           fi
 
-          echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release-keystore.jks"
-          CERT_INFO=$(keytool -list -v -keystore "${{ runner.temp }}/release-keystore.jks" -alias "$KEY_ALIAS" -storepass "$RELEASE_STORE_PASSWORD" -keypass "$RELEASE_KEY_PASSWORD")
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${{ runner.temp }}/release-keystore.jks"
+          if ! CERT_INFO=$(keytool -list -v -keystore "${{ runner.temp }}/release-keystore.jks" -alias "$KEY_ALIAS" -storepass "$RELEASE_STORE_PASSWORD" -keypass "$RELEASE_KEY_PASSWORD" 2>&1); then
+            echo "::error::Failed to read key alias '$KEY_ALIAS' from decoded keystore. Available aliases in keystore:"
+            keytool -list -keystore "${{ runner.temp }}/release-keystore.jks" -storepass "$RELEASE_STORE_PASSWORD" | grep -E 'Alias name:|Keystore type:' || true
+            exit 1
+          fi
 
           if echo "$CERT_INFO" | grep -q "CN=Android Debug"; then
             echo "::error::Debug keystore detected! Release builds must use a production upload/release keystore."
@@ -101,7 +112,7 @@ jobs:
           echo "release_sha1=${RELEASE_SHA1}" >> "$GITHUB_OUTPUT"
 
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
           fi
 
           if [ -f app/google-services.json ]; then
@@ -120,9 +131,9 @@ jobs:
           APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           KEYSTORE_PATH: ${{ runner.temp }}/release-keystore.jks
-          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD || secrets.STORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.RELEASE_STORE_PASSWORD || secrets.STORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.RELEASE_KEY_ALIAS || secrets.KEYSTORE_ALIAS }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace
