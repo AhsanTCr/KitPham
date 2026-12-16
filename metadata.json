@@ -1,0 +1,6 @@
+{
+  "name": "KitPham",
+  "description": "Premium medical assistant tailored for Pakistan featuring 200+ local medicines, AI clinical reasoning, interaction checker, dose calculator, family reminders, and English/Urdu support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

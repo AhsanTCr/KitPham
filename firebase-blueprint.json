@@ -1,0 +1,163 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User preferences and optional profile synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in profile."
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["en", "ur"],
+          "description": "Preferred UI language code."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": ["userId", "displayName", "preferredLanguage", "createdAt", "updatedAt"]
+    },
+    "FamilyReminder": {
+      "title": "FamilyReminder",
+      "description": "Medicine reminder configuration for a user or family member.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "memberName": {
+          "type": "string",
+          "description": "Name of the family member."
+        },
+        "memberRelation": {
+          "type": "string",
+          "description": "Relation such as Self, Mother, Father, Child."
+        },
+        "medicineName": {
+          "type": "string",
+          "description": "Medicine brand or generic name."
+        },
+        "dosage": {
+          "type": "string",
+          "description": "Dosage instruction string."
+        },
+        "hour": {
+          "type": "integer",
+          "description": "Reminder hour (0-23)."
+        },
+        "minute": {
+          "type": "integer",
+          "description": "Reminder minute (0-59)."
+        },
+        "frequency": {
+          "type": "string",
+          "enum": ["DAILY", "WEEKLY"],
+          "description": "Schedule recurrence type."
+        },
+        "daysOfWeek": {
+          "type": "array",
+          "description": "Weekday indices (1=Mon..7=Sun) for weekly schedules."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the reminder alarm is active."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional reminder note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": [
+        "userId",
+        "memberName",
+        "memberRelation",
+        "medicineName",
+        "dosage",
+        "hour",
+        "minute",
+        "frequency",
+        "daysOfWeek",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MedicineRating": {
+      "title": "MedicineRating",
+      "description": "User rating and optional review note for a medicine.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the author."
+        },
+        "medicineId": {
+          "type": "string",
+          "description": "ID of the rated medicine."
+        },
+        "medicineName": {
+          "type": "string",
+          "description": "Brand/generic label of the medicine."
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Star rating from 1 to 5."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional user experience note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": ["userId", "medicineId", "medicineName", "rating", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User preferences profile document."
+    },
+    "/users/{userId}/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/FamilyReminder" },
+      "description": "User-scoped family medicine reminders."
+    },
+    "/users/{userId}/ratings/{medicineId}": {
+      "schema": { "$ref": "#/entities/MedicineRating" },
+      "description": "User-scoped medicine ratings."
+    }
+  }
+}

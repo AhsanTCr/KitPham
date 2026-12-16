@@ -1,0 +1,129 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.preferredLanguage in ['en', 'ur'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFamilyReminder(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 60 &&
+             data.memberRelation is string && data.memberRelation.size() >= 1 && data.memberRelation.size() <= 40 &&
+             data.medicineName is string && data.medicineName.size() >= 1 && data.medicineName.size() <= 100 &&
+             data.dosage is string && data.dosage.size() >= 1 && data.dosage.size() <= 60 &&
+             data.hour is int && data.hour >= 0 && data.hour <= 23 &&
+             data.minute is int && data.minute >= 0 && data.minute <= 59 &&
+             data.frequency in ['DAILY', 'WEEKLY'] &&
+             data.daysOfWeek is list && data.daysOfWeek.size() <= 7 &&
+             (data.daysOfWeek.size() == 0 || data.daysOfWeek[0] is int) &&
+             data.active is bool &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 200)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMedicineRating(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.medicineId is string && data.medicineId.size() >= 1 && data.medicineId.size() <= 80 &&
+             data.medicineName is string && data.medicineName.size() >= 1 && data.medicineName.size() <= 120 &&
+             data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLanguage', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /reminders/{reminderId} {
+        allow get: if isOwner(userId) && isValidId(reminderId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(reminderId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'memberName', 'memberRelation', 'medicineName', 'dosage', 'hour', 'minute', 'frequency', 'daysOfWeek', 'active', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'memberName', 'memberRelation', 'medicineName', 'dosage', 'hour', 'minute', 'frequency', 'daysOfWeek', 'active', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidFamilyReminder(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(reminderId) &&
+                         isValidFamilyReminder(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberName', 'memberRelation', 'medicineName', 'dosage', 'hour', 'minute', 'frequency', 'daysOfWeek', 'active', 'notes', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(reminderId);
+      }
+
+      match /ratings/{medicineId} {
+        allow get: if isOwner(userId) && isValidId(medicineId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(medicineId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().medicineId == medicineId &&
+                         incoming().keys().hasAll(['userId', 'medicineId', 'medicineName', 'rating', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'medicineId', 'medicineName', 'rating', 'note', 'createdAt', 'updatedAt']) &&
+                         isValidMedicineRating(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(medicineId) &&
+                         isValidMedicineRating(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().medicineId == existing().medicineId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['medicineName', 'rating', 'note', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(medicineId);
+      }
+    }
+  }
+}

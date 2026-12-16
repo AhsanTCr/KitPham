@@ -1,0 +1,168 @@
+name: Build & Release KitPham APK / AAB
+
+on:
+  push:
+    branches: ["*"]
+  pull_request:
+    branches: ["*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 36 Platform & Build Tools
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve Release Version
+        id: version
+        run: |
+          git fetch --tags --force || true
+          BASE_CODE=$(grep -E '^VERSION_CODE=' version.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          BASE_NAME=$(grep -E '^VERSION_NAME=' version.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          BASE_CODE=${BASE_CODE:-1}
+          BASE_NAME=${BASE_NAME:-1.0.0}
+
+          LATEST_TAG=$(git tag -l 'v*' | sed 's/^v//' | sed 's/+.*//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+          if [ -n "$LATEST_TAG" ]; then
+            HIGHEST=$(printf "%s\n%s\n" "$BASE_NAME" "$LATEST_TAG" | sort -V | tail -n 1)
+          else
+            HIGHEST="$BASE_NAME"
+          fi
+
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$HIGHEST"
+          if [ -n "$LATEST_TAG" ] && [ "$HIGHEST" = "$LATEST_TAG" ]; then
+            NEXT_PATCH=$((PATCH + 1))
+            NEXT_VER="${MAJOR}.${MINOR}.${NEXT_PATCH}"
+          else
+            NEXT_VER="${MAJOR}.${MINOR}.${PATCH}"
+          fi
+
+          TAG_COUNT=$(git tag -l 'v*' | wc -l | tr -d '[:space:]')
+          NEXT_CODE=$((BASE_CODE + TAG_COUNT + GITHUB_RUN_NUMBER))
+          if [ "$NEXT_CODE" -lt "$BASE_CODE" ]; then
+            NEXT_CODE=$BASE_CODE
+          fi
+
+          echo "version_name=${NEXT_VER}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${NEXT_CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=v${NEXT_VER}" >> "$GITHUB_OUTPUT"
+          echo "release_title=KitPham v${NEXT_VER}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=KitPham-v${NEXT_VER}-release.apk" >> "$GITHUB_OUTPUT"
+          echo "Resolved release: v${NEXT_VER} (versionCode=${NEXT_CODE})"
+
+      - name: Configure Release Signing & Verify Firebase Config
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$RELEASE_STORE_PASSWORD" ] || [ -z "$RELEASE_KEY_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::Missing required release signing secrets (KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_PASSWORD, KEY_ALIAS)."
+            exit 1
+          fi
+
+          echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release-keystore.jks"
+          CERT_INFO=$(keytool -list -v -keystore "${{ runner.temp }}/release-keystore.jks" -alias "$KEY_ALIAS" -storepass "$RELEASE_STORE_PASSWORD" -keypass "$RELEASE_KEY_PASSWORD")
+
+          if echo "$CERT_INFO" | grep -q "CN=Android Debug"; then
+            echo "::error::Debug keystore detected! Release builds must use a production upload/release keystore."
+            exit 1
+          fi
+
+          RELEASE_SHA1=$(echo "$CERT_INFO" | grep -E '^\s*SHA1:' | head -n 1 | awk '{print $2}' | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          if [ -z "$RELEASE_SHA1" ]; then
+            echo "::error::Failed to extract SHA-1 from release keystore."
+            exit 1
+          fi
+          echo "release_sha1=${RELEASE_SHA1}" >> "$GITHUB_OUTPUT"
+
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          fi
+
+          if [ -f app/google-services.json ]; then
+            if ! grep -q "com.kitpham.ahsantcr" app/google-services.json; then
+              echo "::error::app/google-services.json does not contain package com.kitpham.ahsantcr."
+              exit 1
+            fi
+            if ! grep -iq "$RELEASE_SHA1" app/google-services.json; then
+              echo "::warning::Release keystore SHA-1 (${RELEASE_SHA1}) not found in app/google-services.json; Google Sign-In/App Check may require registering the release certificate in Firebase."
+            fi
+          fi
+
+      - name: Build Signed Release APK & Play Console AAB
+        env:
+          APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          KEYSTORE_PATH: ${{ runner.temp }}/release-keystore.jks
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace
+
+      - name: Verify Signed Release APK
+        env:
+          APK_NAME: ${{ steps.version.outputs.apk_name }}
+        run: |
+          APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "::error::Release APK was not generated."
+            exit 1
+          fi
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs "$APK_PATH"
+          mkdir -p dist
+          cp "$APK_PATH" "dist/${APK_NAME}"
+          sha256sum "dist/${APK_NAME}" > "dist/${APK_NAME}.sha256"
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KitPham-Release-APK
+          path: dist/
+
+      - name: Upload Play Console AAB Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KitPham-Play-AAB
+          path: app/build/outputs/bundle/release/*.aab
+
+      - name: Publish GitHub Release
+        if: (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          name: ${{ steps.version.outputs.release_title }}
+          make_latest: true
+          generate_release_notes: true
+          files: |
+            dist/${{ steps.version.outputs.apk_name }}
+            dist/${{ steps.version.outputs.apk_name }}.sha256
