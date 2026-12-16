@@ -33,6 +33,8 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
 
       - name: Resolve Release Version
         id: version
@@ -135,8 +137,13 @@ jobs:
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.RELEASE_STORE_PASSWORD || secrets.STORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.RELEASE_KEY_ALIAS || secrets.KEYSTORE_ALIAS }}
         run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace
+          if [ -f "./gradlew" ] && [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
+            chmod +x gradlew
+            ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace
+          else
+            echo "gradlew not found in repository; using provisioned Gradle 9.3.1."
+            gradle assembleRelease bundleRelease --no-daemon --stacktrace
+          fi
 
       - name: Verify Signed Release APK
         env:
